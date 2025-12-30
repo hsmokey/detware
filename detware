@@ -1,0 +1,180 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local Mouse = LocalPlayer:GetMouse()
+
+-- [[ SETTINGS ]]
+local Settings = {
+    AimbotEnabled = true,
+    Keybind = Enum.KeyCode.LeftShift,
+    FOV = 200,
+    MaxDistance = 10000,
+    Smoothness = 5,
+    TeamCheck = false,
+    WallCheck = true,
+    TargetPart = "Head", 
+
+    ESPEnabled = true,
+    ESPBoxColor = Color3.fromRGB(255, 0, 0), 
+    ESPNameColor = Color3.fromRGB(250, 40, 40),
+    ESPTextSize = 15, -- Increased from 13 (13 * 2.3)
+}
+
+local hold = false
+local ESP_Objects = {} 
+
+-- [[ GLITCHY RAINBOW WATERMARK ]]
+local Watermark = Drawing.new("Text")
+Watermark.Visible = true
+Watermark.Text = "DETWARE LOADED"
+Watermark.Size = 50
+Watermark.Center = true
+Watermark.Outline = true
+Watermark.Font = 2 
+Watermark.Position = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 3)
+
+local startTime = tick()
+local watermarkConnection
+
+watermarkConnection = RunService.RenderStepped:Connect(function()
+    local elapsed = tick() - startTime
+    
+    if elapsed < 5 then
+        local hue = (tick() % 1) / 1 
+        Watermark.Color = Color3.fromHSV(hue, 0.8, 1)
+        
+        local jitterX = math.random(-2, 2)
+        local jitterY = math.random(-2, 2)
+        Watermark.Position = Vector2.new((Camera.ViewportSize.X / 2) + jitterX, (Camera.ViewportSize.Y / 3) + jitterY)
+        
+        if math.random(1, 10) > 8 then
+            Watermark.Text = "D3TW4R3 L04D3D"
+        else
+            Watermark.Text = "DETWARE LOADED"
+        end
+    else
+        Watermark.Visible = false
+        Watermark:Remove()
+        watermarkConnection:Disconnect()
+    end
+end)
+
+-- [[ UTILITY ]]
+local function isValid(player)
+    if not player or not player.Character or player == LocalPlayer then return false end
+    local humanoid = player.Character:FindFirstChildOfClass("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then return false end
+    if Settings.TeamCheck and player.Team == LocalPlayer.Team then return false end
+    return true
+end
+
+local function isVisible(targetPart)
+    if not Settings.WallCheck then return true end
+    local params = RaycastParams.new()
+    params.FilterDescendantsInstances = {LocalPlayer.Character, targetPart.Parent}
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    local result = workspace:Raycast(Camera.CFrame.Position, (targetPart.Position - Camera.CFrame.Position), params)
+    return result == nil
+end
+
+-- [[ FIXED FULL-BODY BOX ESP ]]
+local function updateESP()
+    for player, drawings in pairs(ESP_Objects) do
+        local char = player.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        
+        if isValid(player) and root and Settings.ESPEnabled then
+            local rootPos, onScreen = Camera:WorldToViewportPoint(root.Position)
+            
+            if onScreen then
+                local distance = (Camera.CFrame.Position - root.Position).Magnitude
+                local factor = 1 / (distance * math.tan(math.rad(Camera.FieldOfView / 2))) * 1000
+                
+                local width = 1.3 * factor
+                local height = 1.2 * factor
+
+                drawings.Box.Size = Vector2.new(width, height)
+                drawings.Box.Position = Vector2.new(rootPos.X - width / 2, rootPos.Y - height / 2)
+                drawings.Box.Visible = true
+
+                drawings.Name.Text = player.Name
+                -- Increased font size makes it sit higher
+                drawings.Name.Position = Vector2.new(rootPos.X, (rootPos.Y - height / 2) - (Settings.ESPTextSize + 5))
+                drawings.Name.Visible = true
+            else
+                drawings.Box.Visible = false
+                drawings.Name.Visible = false
+            end
+        else
+            drawings.Box.Visible = false
+            drawings.Name.Visible = false
+        end
+    end
+end
+
+local function getBestTarget()
+    local nearest = nil
+    local shortestDistance = Settings.FOV
+    for _, player in pairs(Players:GetPlayers()) do
+        if isValid(player) then
+            local part = player.Character:FindFirstChild(Settings.TargetPart)
+            if part then
+                local screenPoint, onScreen = Camera:WorldToScreenPoint(part.Position)
+                if onScreen then
+                    local dist = (Vector2.new(Mouse.X, Mouse.Y) - Vector2.new(screenPoint.X, screenPoint.Y)).Magnitude
+                    if dist < shortestDistance and isVisible(part) then
+                        shortestDistance = dist
+                        nearest = part
+                    end
+                end
+            end
+        end
+    end
+    return nearest
+end
+
+-- [[ BOILERPLATE ]]
+local function createESP(player)
+    local objects = { Box = Drawing.new("Square"), Name = Drawing.new("Text") }
+    objects.Box.Thickness = 1
+    objects.Box.Color = Settings.ESPBoxColor
+    objects.Name.Color = Settings.ESPNameColor
+    objects.Name.Size = Settings.ESPTextSize
+    objects.Name.Center = true
+    objects.Name.Outline = true
+    ESP_Objects[player] = objects
+end
+
+local function removeESP(player)
+    if ESP_Objects[player] then
+        ESP_Objects[player].Box:Remove()
+        ESP_Objects[player].Name:Remove()
+        ESP_Objects[player] = nil
+    end
+end
+
+UserInputService.InputBegan:Connect(function(input)
+    if input.KeyCode == Settings.Keybind then hold = true end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.KeyCode == Settings.Keybind then hold = false end
+end)
+
+RunService.RenderStepped:Connect(function()
+    pcall(updateESP)
+    if hold and Settings.AimbotEnabled then
+        local targetPart = getBestTarget()
+        if targetPart then
+            local screenPoint = Camera:WorldToScreenPoint(targetPart.Position)
+            local moveVector = (Vector2.new(screenPoint.X, screenPoint.Y) - Vector2.new(Mouse.X, Mouse.Y)) / Settings.Smoothness
+            mousemoverel(moveVector.X, moveVector.Y)
+        end
+    end
+end)
+
+Players.PlayerAdded:Connect(createESP)
+Players.PlayerRemoving:Connect(removeESP)
+for _, v in pairs(Players:GetPlayers()) do if v ~= LocalPlayer then createESP(v) end end
